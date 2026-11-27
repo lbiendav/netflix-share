@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>watchparty</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: #000; color: #eaeaf2; overflow: hidden;
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
+  #ui {
+    position: fixed; inset: 0; pointer-events: none;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  #top, #bottom {
+    display: flex; align-items: center; gap: 10px; padding: 12px 16px;
+    background: linear-gradient(180deg, rgba(0,0,0,.72), rgba(0,0,0,0));
+  }
+  #bottom { background: linear-gradient(0deg, rgba(0,0,0,.78), rgba(0,0,0,0)); justify-content: space-between; }
+  #status { font-size: 13px; color: #b9b9c8; }
+  #status.live { color: #5ce08a; }
+  #status.error { color: #ff8080; }
+  #stats { font-size: 12px; color: #7f7f92; font-family: ui-monospace, Consolas, monospace; }
+  .spacer { flex: 1; }
+  button {
+    pointer-events: auto; background: rgba(28,28,40,.86); color: #eaeaf2;
+    border: 1px solid rgba(90,90,120,.5); padding: 7px 13px; border-radius: 8px;
+    font: inherit; cursor: pointer; backdrop-filter: blur(6px);
+  }
+  button:hover { background: rgba(45,45,65,.92); }
+  #join {
+    position: fixed; inset: 0; display: grid; place-items: center;
+    background: radial-gradient(circle at 50% 40%, #16161f, #050508 70%);
+    z-index: 5; text-align: center;
+  }
+  #join.hidden { display: none; }
+  #join h1 { margin: 0 0 6px; font-size: 22px; letter-spacing: .3px; }
+  #join p { margin: 0 0 22px; color: #9a9ab0; }
+  #join button { padding: 12px 26px; font-size: 15px; border-color: #e50914; background: #e50914; }
+  #join button:hover { background: #f6121d; }
+  #alert {
+    position: fixed; left: 50%; top: 64px; transform: translateX(-50%);
+    background: rgba(58,31,18,.96); border: 1px solid #7a3b1d; color: #ffbd91;
+    padding: 10px 16px; border-radius: 10px; font-size: 13px; display: none;
+    z-index: 6; max-width: 80%; text-align: center;
+  }
+  #alert.on { display: block; }
+</style>
+</head>
+<body>
+<video id="video" autoplay playsinline muted></video>
+<div id="alert"></div>
+
+<div id="ui">
+  <div id="top">
+    <span id="status">đang kết nối…</span>
+    <span class="spacer"></span>
+    <span id="stats"></span>
+  </div>
+  <div id="bottom">
+    <span class="muted" id="hint">host điều khiển phim · f toàn màn hình · m tắt tiếng</span>
+    <span class="spacer"></span>
+    <button id="mute">Bật tiếng</button>
+    <button id="full">Toàn màn hình</button>
+  </div>
+</div>
+
+<div id="join">
+  <div>
+    <h1>watchparty</h1>
+    <p id="joinText">sẵn sàng nhận luồng từ host</p>
+    <button id="joinBtn">Vào xem</button>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+const token = location.pathname.split('/').filter(Boolean).pop() || '';
+const wsUrl = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?room=${encodeURIComponent(token)}&role=guest`;
+
+const events = [];
+window.__wpEvents = events;
+const note = (text) => { events.push(`${new Date().toISOString().slice(11, 19)} ${text}`); };
+
+const video = document.getElementById('video');
+const statusEl = document.getElementById('status');
+const statsEl = document.getElementById('stats');
+const muteBtn = document.getElementById('mute');
+const joinEl = document.getElementById('join');
+const joinText = document.getElementById('joinText');
+
+let socket = null;
+let peer = null;
+let pendingCandidates = [];
+let retry = null;
+let lastBytes = 0;
+let lastStamp = 0;
+
+function setStatus(text, kind) {
+  statusEl.textContent = text;
+  statusEl.className = kind || '';
+}
+
+function send(message) {
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+}
+
+function teardown() {
+  if (peer) {
+    try { peer.close(); } catch {}
+    peer = null;
+  }
+  pendingCandidates = [];
+  statsEl.textContent = '';
+}
+
+function connect() {
+  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
+  socket = new WebSocket(wsUrl);
+
+  socket.addEventListener('open', () => { note('ws open'); setStatus('đã kết nối relay'); });
+  socket.addEventListener('close', () => {
+    note('ws close');
+    setStatus('mất kết nối, đang thử lại…', 'error');
+    teardown();
+    clearTimeout(retry);
+    retry = setTimeout(connect, 2000);
+  });
+  socket.addEventListener('error', () => {});
+  socket.addEventListener('message', async (event) => {
+    let message;
+    try { message = JSON.parse(event.data); } catch { return; }
+    note(`msg ${message.type}`);
+
+    if (message.type === 'hello') {
+      setStatus(message.peerPresent ? 'host đang phát — chờ tín hiệu' : 'chờ host mở phòng…');
+      return;
+    }
+    if (message.type === 'host-joined') {
+      setStatus('host đã vào — chờ tín hiệu');
+      return;
+    }
+    if (message.type === 'host-left') {
+      teardown();
+      setStatus('host đã ngắt luồng', 'error');
+      return;
+    }
+    if (message.type === 'replaced') {
+      setStatus('phiên này bị thay bởi người xem khác', 'error');
+      socket.close();
+      return;
+    }
+    if (message.type === 'offer') {
+      try {
+        await acceptOffer(message.sdp);
+      } catch (error) {
+        note(`offer error ${error.message}`);
+        setStatus(`lỗi nhận luồng: ${error.message}`, 'error');
+      }
+      return;
+    }
+    if (message.type === 'ice' && message.candidate) {
+      if (peer && peer.remoteDescription) await peer.addIceCandidate(message.candidate).catch(() => {});
+      else pendingCandidates.push(message.candidate);
+    }
+  });
+}
+
+async function acceptOffer(sdp) {
+  teardown();
+  note('acceptOffer');
+  const pc = new RTCPeerConnection({ iceServers: [], bundlePolicy: 'max-bundle' });
+  peer = pc;
+
+  pc.onicecandidate = ({ candidate }) => send({ type: 'ice', candidate });
+  pc.ontrack = ({ streams }) => {
+    video.srcObject = streams[0];
+    video.play().catch(() => {});
+    setStatus('đang nhận luồng', 'live');
+    startStats();
+  };
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'connected') setStatus('đang xem', 'live');
+    if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+      setStatus('luồng bị ngắt', 'error');
+    }
+  };
+
+  await pc.setRemoteDescription(sdp);
+  for (const candidate of pendingCandidates) await pc.addIceCandidate(candidate).catch(() => {});
+  pendingCandidates = [];
+  const answer = await pc.createAnswer();
+  await pc.setLocalDescription(answer);
+  send({ type: 'answer', sdp: pc.localDescription });
+}
+
+function startStats() {
+  if (startStats.timer) return;
+  startStats.timer = setInterval(async () => {
+    if (!peer) return;
+    const report = await peer.getStats();
+    let bytes = 0;
+    let fps = 0;
+    let width = 0;
+    let height = 0;
+    report.forEach((entry) => {
+      if (entry.type === 'inbound-rtp' && entry.kind === 'video') {
+        bytes = entry.bytesReceived || 0;
+        fps = entry.framesPerSecond || 0;
+        width = entry.frameWidth || 0;
+        height = entry.frameHeight || 0;
+      }
+    });
+    const now = performance.now();
+    if (lastBytes && now > lastStamp) {
+      const kbps = Math.round(((bytes - lastBytes) * 8) / (now - lastStamp));
+      statsEl.textContent = `${width}×${height} · ${fps} fps · ${kbps} kbps`;
+    }
+    lastBytes = bytes;
+    lastStamp = now;
+  }, 2000);
+}
+
+joinEl.addEventListener('click', () => {
+  joinEl.classList.add('hidden');
+  video.muted = false;
+  video.play().catch(() => {});
+  muteBtn.textContent = 'Tắt tiếng';
+});
+
+muteBtn.addEventListener('click', () => {
+  video.muted = !video.muted;
+  muteBtn.textContent = video.muted ? 'Bật tiếng' : 'Tắt tiếng';
+});
+document.getElementById('full').addEventListener('click', () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'f') document.getElementById('full').click();
+  if (event.key === 'm') muteBtn.click();
+});
+
+connect();
+
+// Phát hiện khung hình đen: lấy mẫu độ sáng mỗi 3 giây, báo cho người xem biết
+// nguyên nhân nằm ở phía host (tăng tốc phần cứng của Chrome) chứ không phải mạng.
+const alertEl = document.getElementById('alert');
+const probeCanvas = document.createElement('canvas');
+probeCanvas.width = 48;
+probeCanvas.height = 27;
+const probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
+let darkSamples = 0;
+
+setInterval(() => {
+  if (!video.srcObject || !video.videoWidth || video.readyState < 2) {
+    darkSamples = 0;
+    alertEl.classList.remove('on');
+    return;
+  }
+  try {
+    probeCtx.drawImage(video, 0, 0, probeCanvas.width, probeCanvas.height);
+    const { data } = probeCtx.getImageData(0, 0, probeCanvas.width, probeCanvas.height);
+    let sum = 0;
+    for (let i = 0; i < data.length; i += 4) sum += (data[i] + data[i + 1] + data[i + 2]) / 3;
+    const mean = sum / (data.length / 4);
+    darkSamples = mean < 8 ? darkSamples + 1 : 0;
+  } catch {
+    darkSamples = 0;
+  }
+  if (darkSamples >= 3) {
+    alertEl.textContent = 'Nguồn hình đang đen: host cần tắt tăng tốc phần cứng của Chrome (launch.ps1) rồi chia sẻ lại.';
+    alertEl.classList.add('on');
+  } else {
+    alertEl.classList.remove('on');
+  }
+}, 3000);
+</script>
+</body>
+</html>

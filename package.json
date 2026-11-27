@@ -1,0 +1,20 @@
+{
+  "name": "watchparty",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Self-hosted two-person Netflix watch party: window capture on the host, WebRTC to a browser page.",
+  "main": "host/main.js",
+  "scripts": {
+    "start": "electron .",
+    "server": "node server/signal.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0"
+  },
+  "allowScripts": {
+    "electron@33.4.11": true
+  }
+}

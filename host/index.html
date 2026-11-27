@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ws://127.0.0.1:* ws://localhost:*">
+<title>watchparty — host</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #0b0b0f; color: #e8e8ef;
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header {
+    padding: 18px 22px 10px; border-bottom: 1px solid #1d1d27;
+    display: flex; align-items: baseline; gap: 12px;
+  }
+  h1 { margin: 0; font-size: 18px; letter-spacing: .4px; }
+  .muted { color: #8a8a9a; }
+  main { padding: 16px 22px 22px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  button {
+    background: #1c1c28; color: #e8e8ef; border: 1px solid #2c2c3c;
+    padding: 8px 14px; border-radius: 8px; font: inherit; cursor: pointer;
+  }
+  button:hover { background: #232332; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: #e50914; border-color: #e50914; font-weight: 600; }
+  button.primary:hover { background: #f6121d; }
+  #grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 12px; margin: 16px 0;
+  }
+  .card {
+    border: 1px solid #24242f; border-radius: 10px; overflow: hidden;
+    background: #12121a; cursor: pointer; padding: 0; text-align: left;
+  }
+  .card.selected { outline: 2px solid #e50914; }
+  .card img { width: 100%; aspect-ratio: 16/9; object-fit: cover; display: block; background: #000; }
+  .card span { display: block; padding: 7px 9px; font-size: 12px; color: #b9b9c8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #share { margin-top: 18px; padding: 14px; border: 1px solid #24242f; border-radius: 10px; background: #101018; display: none; }
+  #share.on { display: block; }
+  #url { font-family: ui-monospace, Consolas, monospace; font-size: 13px; word-break: break-all; color: #9fe8b5; }
+  #status { font-size: 13px; color: #a9a9bb; }
+  #status.live { color: #5ce08a; }
+  #status.error { color: #ff7070; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #555; margin-right: 7px; }
+  .dot.live { background: #2ee06a; box-shadow: 0 0 8px #2ee06a; }
+  #warn {
+    display: none; margin: 12px 0 0; padding: 10px 14px; border-radius: 8px;
+    background: #3a1f12; border: 1px solid #7a3b1d; color: #ffbd91; font-size: 13px;
+  }
+  #warn.on { display: block; }
+</style>
+</head>
+<body>
+<header>
+  <h1>watchparty</h1>
+  <span class="muted">chọn cửa sổ Netflix, chia sẻ link, người kia xem trong trình duyệt</span>
+</header>
+<main>
+  <div id="warn"></div>
+  <div class="row">
+    <button id="refresh">Làm mới danh sách</button>
+    <button id="start" class="primary" disabled>Bắt đầu chia sẻ</button>
+    <span id="status"><span class="dot"></span>chưa chọn nguồn</span>
+  </div>
+
+  <div id="grid"></div>
+
+  <div id="share">
+    <div class="muted" style="margin-bottom:6px">Gửi link này cho người xem:</div>
+    <div id="url"></div>
+    <div class="row" style="margin-top:10px">
+      <button id="copy">Copy link</button>
+      <button id="open">Mở thử</button>
+      <span class="muted" id="hint"></span>
+    </div>
+  </div>
+</main>
+<script src="renderer.js"></script>
+</body>
+</html>
